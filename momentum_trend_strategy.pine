@@ -1,0 +1,147 @@
+//@version=5
+strategy("Momentum & Trend Following Strategy", overlay=true, default_qty_type=strategy.percent_of_equity, default_qty_value=100)
+
+// ============================================================================
+// INPUT PARAMETERS
+// ============================================================================
+group_ema = "EMA Settings"
+ema_short = input(9, "Short EMA", group=group_ema)
+ema_long = input(21, "Long EMA", group=group_ema)
+
+group_rsi = "RSI Settings"
+rsi_period = input(14, "RSI Period", group=group_rsi)
+rsi_buy_min = input(50, "RSI Buy Min", group=group_rsi)
+rsi_buy_max = input(65, "RSI Buy Max", group=group_rsi)
+rsi_sell_min = input(35, "RSI Sell Min", group=group_rsi)
+rsi_sell_max = input(50, "RSI Sell Max", group=group_rsi)
+
+group_atr = "ATR Settings"
+atr_period = input(14, "ATR Period", group=group_atr)
+atr_sl_multiplier = input(1.5, "Stop Loss ATR Multiplier", group=group_atr)
+atr_tp_multiplier = input(3.0, "Take Profit ATR Multiplier", group=group_atr)
+
+group_time = "Time Filter"
+use_time_filter = input(true, "Use Time Filter", group=group_time)
+start_hour = input(9, "Start Hour (IST)", group=group_time)
+start_min = input(15, "Start Minute", group=group_time)
+end_hour = input(15, "End Hour (IST)", group=group_time)
+end_min = input(30, "End Minute", group=group_time)
+
+// ============================================================================
+// CALCULATE INDICATORS
+// ============================================================================
+// EMA Calculations
+ema9 = ta.ema(close, ema_short)
+ema21 = ta.ema(close, ema_long)
+
+// RSI Calculation
+rsi = ta.rsi(close, rsi_period)
+
+// ATR Calculation
+atr_val = ta.atr(atr_period)
+
+// ============================================================================
+// DETECT CROSSOVERS
+// ============================================================================
+// Golden Cross: 9 EMA crosses above 21 EMA
+golden_cross = ta.crossover(ema9, ema21)
+
+// Death Cross: 9 EMA crosses below 21 EMA
+death_cross = ta.crossunder(ema9, ema21)
+
+// ============================================================================
+// ENTRY CONDITIONS
+// ============================================================================
+// Buy Conditions: Golden Cross + RSI Filter
+buy_condition = golden_cross and rsi >= rsi_buy_min and rsi <= rsi_buy_max
+
+// Sell Conditions: Death Cross + RSI Filter
+sell_condition = death_cross and rsi >= rsi_sell_min and rsi <= rsi_sell_max
+
+// Time Filter for Indian Market Hours (9:15 AM - 3:30 PM IST)
+in_trading_hours = true
+if use_time_filter
+    current_time = hour * 60 + minute
+    start_time = start_hour * 60 + start_min
+    end_time = end_hour * 60 + end_min
+    in_trading_hours := current_time >= start_time and current_time <= end_time
+
+// ============================================================================
+// FINAL ENTRY/EXIT SIGNALS WITH TIME FILTER
+// ============================================================================
+buy_signal = buy_condition and in_trading_hours
+sell_signal = sell_condition and in_trading_hours
+
+// ============================================================================
+// CALCULATE STOP LOSS AND TAKE PROFIT
+// ============================================================================
+sl_distance = atr_val * atr_sl_multiplier
+tp_distance = atr_val * atr_tp_multiplier
+
+// Entry Price tracking
+var float entry_price = na
+var float buy_stop_loss = na
+var float buy_take_profit = na
+var float sell_stop_loss = na
+var float sell_take_profit = na
+
+// Update entry details on buy signal
+if buy_signal and strategy.position_size == 0
+    entry_price := close
+    buy_stop_loss := close - sl_distance
+    buy_take_profit := close + tp_distance
+
+// Update entry details on sell signal
+if sell_signal and strategy.position_size == 0
+    entry_price := close
+    sell_stop_loss := close + sl_distance
+    sell_take_profit := close - tp_distance
+
+// ============================================================================
+// EXECUTE STRATEGY ORDERS
+// ============================================================================
+// BUY Entry
+if buy_signal and strategy.position_size == 0
+    strategy.entry("Buy", strategy.long)
+
+// SELL Entry (Short)
+if sell_signal and strategy.position_size == 0
+    strategy.entry("Sell", strategy.short)
+
+// BUY Exit - Stop Loss and Take Profit
+if strategy.position_size > 0
+    strategy.exit("Buy_SL/TP", "Buy", stop=buy_stop_loss, limit=buy_take_profit)
+
+// SELL Exit - Stop Loss and Take Profit
+if strategy.position_size < 0
+    strategy.exit("Sell_SL/TP", "Sell", stop=sell_stop_loss, limit=sell_take_profit)
+
+// ============================================================================
+// PLOT INDICATORS ON CHART
+// ============================================================================
+// Plot EMAs
+plot(ema9, "EMA 9", color=color.blue, linewidth=2)
+plot(ema21, "EMA 21", color=color.orange, linewidth=2)
+
+// Plot Entry Signals
+plotshape(buy_signal, "Buy Signal", shape.labelup, location=location.belowbar, color=color.green, text="BUY", textcolor=color.white)
+plotshape(sell_signal, "Sell Signal", shape.labeldown, location=location.abovebar, color=color.red, text="SELL", textcolor=color.white)
+
+// Plot Stop Loss and Take Profit for current entry
+plot(strategy.position_size > 0 ? buy_stop_loss : na, "Buy SL", color=color.red, linewidth=2, style=plot.style_dashed)
+plot(strategy.position_size > 0 ? buy_take_profit : na, "Buy TP", color=color.green, linewidth=2, style=plot.style_dashed)
+plot(strategy.position_size < 0 ? sell_stop_loss : na, "Sell SL", color=color.red, linewidth=2, style=plot.style_dashed)
+plot(strategy.position_size < 0 ? sell_take_profit : na, "Sell TP", color=color.green, linewidth=2, style=plot.style_dashed)
+
+// ============================================================================
+// ADDITIONAL VISUALIZATION - RSI FILTER ZONES
+// ============================================================================
+hline(50, "RSI 50", color=color.gray, linestyle=hline.style_dotted)
+hline(65, "RSI Buy Max", color=color.blue, linestyle=hline.style_dotted)
+hline(35, "RSI Sell Min", color=color.red, linestyle=hline.style_dotted)
+
+// ============================================================================
+// ALERTS (Optional - Uncomment to Enable)
+// ============================================================================
+// alertcondition(buy_signal, title="Buy Signal Alert", message="Golden Cross + RSI Bullish")
+// alertcondition(sell_signal, title="Sell Signal Alert", message="Death Cross + RSI Bearish")
